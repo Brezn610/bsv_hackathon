@@ -27,6 +27,25 @@ flowchart LR
   O[Owner<br/>BSV Desktop] -. exits alone .-> V
 ```
 
+## What broke on mainnet, and how we found out
+
+On 31 October the full loop failed three times in a row, each time for a different reason that our offline tests had not covered:
+
+| Symptom | Real cause | Fix |
+| --- | --- | --- |
+| Watcher refuses to sign | Spending several vault coins at once cost 138 sats in fees; the agent had reserved 100 | Reserve grows with the number of coins ([`dc7fd65c`](https://github.com/Brezn610/bsv_hackathon/commit/dc7fd65c1)) |
+| Agent pays, then gets HTTP 431 | The payment header carried unconfirmed parent transactions and passed Node's 16 KB limit | Header limit raised to 1 MB ([`dcafa675`](https://github.com/Brezn610/bsv_hackathon/commit/dcafa675f)) |
+| Watcher refuses to sign | The wallet returned a transaction id for a deposit it had never broadcast | Check the network and post it again; spend only coins the watcher can see ([`5dba0bdf`](https://github.com/Brezn610/bsv_hackathon/commit/5dba0bdf6)) |
+
+Twice the quick way out was to loosen the watcher. We kept its rules and fixed the code that builds the transactions. Details, including a first fix that measurement proved wrong: [`bsv/docs/FAILURE_ANALYSIS.md`](bsv/docs/FAILURE_ANALYSIS.md).
+
+## How the agent is kept in bounds
+
+- **The model only proposes.** It gets the task, one offer and its balance, and must answer in JSON. Only an explicit `true` buys. A timeout, an error or a refusal means no purchase ([`brain.ts`](bsv/src/agent/brain.ts)).
+- **Fixed rules decide.** The guardian checks merchant, price and caps before the wallet pays. The model cannot override it.
+- **An independent check on the big money.** The watcher reads the real transaction, not the agent's explanation, and signs once per intent.
+- **Unattended runs stop when unsure.** Each step is written to a log, the budget is charged before the withdrawal starts, and any unclear failure halts the loop ([`autoCycle.ts`](bsv/src/flow/autoCycle.ts), [log of a real run](bsv/docs/evidence/auto-cycle-intent-6.jsonl)).
+
 ## Why this is DeFi
 
 The track asks for a DeFi product with a simple agent on top. Treasury Guard is three DeFi building blocks put together for agents:
@@ -79,7 +98,7 @@ A second withdrawal for intent 2 was refused live (`journal already holds this i
 
 | Part | Where | Commands |
 | --- | --- | --- |
-| BSV side: vault, watcher, Agent Float, HTTP 402, swap-and-pay | [`bsv/`](bsv/README.md) | `cd bsv && npm ci && npm test && npm run typecheck` (65 offline tests), `LIVE_BASE=1 npm test` (adds live Base reads) |
+| BSV side: vault, watcher, Agent Float, HTTP 402, swap-and-pay | [`bsv/`](bsv/README.md) | `cd bsv && npm ci && npm test && npm run typecheck` (73 offline tests), `LIVE_BASE=1 npm test` (adds live Base reads) |
 | API3 side: contract, client, judge script | [`api3/`](api3/README.md) | `cd api3 && pnpm install && forge test && pnpm test`; live judge: `node --env-file=.env src/judge.ts --dry` |
 
 The mainnet runbook (the `tg` CLI) is in [`bsv/docs/DEMO_RUNBOOK.md`](bsv/docs/DEMO_RUNBOOK.md). The design and checks are in [`bsv/docs/INTEGRATION.md`](bsv/docs/INTEGRATION.md) and [`bsv/docs/SAFETY_AND_TRUST.md`](bsv/docs/SAFETY_AND_TRUST.md).
